@@ -8,6 +8,7 @@
     />
     <meta name="theme-color" content="#f7f8f5" />
     <meta name="referrer" content="no-referrer" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src https://trubond-backend.onrender.com wss://trubond-backend.onrender.com; object-src 'none'; base-uri 'none'; form-action 'none'" />
 
     <title>Votre invitation | TRUEBOND</title>
     <meta
@@ -482,6 +483,32 @@
           transition: none !important;
         }
       }
+      .claim-progress { color: var(--green); font-size: 13px; font-weight: 750; margin-bottom: 12px; }
+      .claim-hero { background: var(--green); color: white; border-radius: 20px; padding: 22px; margin: 20px 0 25px; }
+      .claim-hero span { display: block; font-size: 13px; color: #e2f5e8; margin-bottom: 10px; }
+      .claim-hero strong { display: block; font-size: clamp(26px, 6vw, 37px); letter-spacing: -.045em; overflow-wrap: anywhere; }
+      .claim-section { margin: 20px 0; }
+      .claim-section h3 { font-size: 20px; line-height: 1.3; letter-spacing: -.035em; margin: 0 0 8px; }
+      .claim-code { display:block; width:100%; border: 1.5px solid #cbd9d0; border-radius:13px; padding:16px; font-size:22px; letter-spacing:.2em; text-align:center; }
+      .claim-code:focus, .operator:focus-within { outline: 3px solid #cde5d5; outline-offset:2px; }
+      .operator-list { display:grid; gap:10px; margin:15px 0; }
+      .operator { display:flex; gap:12px; align-items:center; padding:12px; border:1px solid var(--line); border-radius:15px; cursor:pointer; }
+      .operator:has(input:checked) { border-color:var(--green); background:var(--mint); }
+      .operator:has(input:disabled) { opacity:.62; cursor:not-allowed; }
+      .operator input, .claim-consent input { accent-color:var(--green); width:20px; height:20px; flex-shrink:0; }
+      .operator-badge { flex-shrink:0; width:42px; height:42px; border-radius:12px; display:grid; place-items:center; background:#ffd000; color:#202020; font-size:12px; font-weight:850; }
+      .operator-badge.orange { background:#ff8d37; }
+      .operator-copy { flex:1; min-width:0; }
+      .operator-copy strong, .operator-copy small { display:block; }
+      .operator-copy small { color:var(--muted); margin-top:4px; }
+      .claim-consent { display:flex; gap:10px; align-items:flex-start; background:#f5f7f5; border-radius:14px; padding:12px; margin:18px 0; font-size:14px; line-height:1.5; }
+      .claim-consent input { margin:2px 0 0; }
+      .claim-details { border:1px solid var(--line); border-radius:15px; padding:15px; font-size:14px; overflow-wrap:anywhere; }
+      .claim-details dt { color:var(--muted); margin-top:12px; }
+      .claim-details dt:first-child { margin-top:0; }
+      .claim-details dd { margin:4px 0 0; font-weight:650; }
+      .claim-actions { display:grid; gap:8px; }
+      .claim-meta { font-size:12px; color:var(--muted); margin-top:14px; }
     </style>
   </head>
 
@@ -622,6 +649,61 @@
             </div>
           </div>
 
+          <!-- RÉCLAMATION : uniquement après réponse SUCCESS validée par l'API. -->
+          <div id="claimScreen" class="screen hidden">
+            <div id="claimProgress" class="claim-progress">Réclamation</div>
+            <h2>Test réussi !</h2>
+            <div class="claim-hero">
+              <span>Montant de la récompense</span>
+              <strong id="claimAmount">—</strong>
+            </div>
+            <p id="claimLoading" class="sub">Chargement sécurisé de la réclamation…</p>
+            <p id="claimError" class="status warn hidden" role="alert"></p>
+            <p id="claimInactive" class="status warn hidden">La réclamation n’est pas disponible pour une nouvelle action. Consultez son statut.</p>
+            <form id="claimOtp" class="claim-section hidden" novalidate>
+              <h3 id="claimOtpTitle"></h3>
+              <p class="sub" id="claimOtpText"></p>
+              <div id="claimPhoneBlock" class="hidden">
+                <label class="label" for="claimPhone">Votre numéro Mobile Money</label>
+                <div class="phone"><span class="dial">🇨🇲 +237</span><input id="claimPhone" type="tel" inputmode="numeric" maxlength="18" autocomplete="tel-national" placeholder="6XX XXX XXX"></div>
+                <p class="hint">Vérifiez le numéro avant de demander le code.</p>
+              </div>
+              <button id="claimRequest" type="button" class="btn">Demander le code</button>
+              <div id="claimCodeBlock" class="hidden">
+                <p id="claimDevCode" class="status warn hidden"></p>
+                <label class="label" for="claimCode">Code de vérification (6 chiffres)</label>
+                <input id="claimCode" class="claim-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000">
+                <p class="hint">Saisissez le code associé à cette demande.</p>
+                <button id="claimVerify" type="submit" class="btn">Vérifier le code</button>
+                <button id="claimResend" type="button" class="btn secondary">Demander un nouveau code</button>
+                <button id="claimChange" type="button" class="btn secondary hidden">Modifier le numéro</button>
+              </div>
+            </form>
+            <section id="claimAuthorize" class="claim-section hidden">
+              <h3>Confirmez le versement</h3>
+              <dl class="claim-details"><dt>Compte de réception vérifié</dt><dd id="claimVerifiedPhone"></dd></dl>
+              <p id="claimEligibility" class="hint"></p>
+              <div class="operator-list" role="group" aria-label="Opérateur de versement">
+                <label class="operator"><span class="operator-badge">MTN</span><span class="operator-copy"><strong>MTN Mobile Money</strong><small id="MTN_MOMO_CMR_label"></small></span><input type="radio" id="MTN_MOMO_CMR" name="claimOperator" value="MTN_MOMO_CMR"></label>
+                <label class="operator"><span class="operator-badge orange">OM</span><span class="operator-copy"><strong>Orange Money</strong><small id="ORANGE_CMR_label"></small></span><input type="radio" id="ORANGE_CMR" name="claimOperator" value="ORANGE_CMR"></label>
+              </div>
+              <label class="claim-consent"><input type="checkbox" id="claimConfirm"><span>Je confirme le compte de réception, le montant et l’opérateur du versement.</span></label>
+              <button class="btn" id="claimSend" type="button" disabled>Autoriser le versement</button>
+            </section>
+            <section id="claimTracking" class="claim-section hidden">
+              <div class="icon" aria-hidden="true" id="claimTrackIcon">…</div>
+              <h3 id="claimTrackTitle"></h3>
+              <p class="sub" id="claimTrackText"></p>
+              <dl id="claimReferenceBlock" class="claim-details hidden">
+                <dt>Référence du versement</dt><dd id="claimReference"></dd>
+                <dt>Opérateur</dt><dd id="claimOperator"></dd>
+                <dt id="claimConfirmedLabel">Confirmation</dt><dd id="claimConfirmedAt"></dd>
+              </dl>
+            </section>
+            <button id="claimRefresh" class="btn secondary" type="button">Actualiser le statut</button>
+            <p id="claimLast" class="claim-meta"></p>
+          </div>
+
           <!-- ERREUR D'INVITATION -->
           <div id="errorScreen" class="screen hidden">
             <div class="icon error">!</div>
@@ -666,6 +748,7 @@
 
     <!-- SCRIPTS EXISTANTS -->
     <script src="/config.js"></script>
+    <script src="/reward-claim.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>
