@@ -26,6 +26,51 @@
         !s.eligiblePayoutOperators.every(operatorOK)) return [];
     return [...new Set(s.eligiblePayoutOperators)];
   }
+  // Confirmation de saisie locale : aucun appel réseau avant l'accord.
+  // Le numéro vérifié par OTP reste distinct du numéro proposé comme réponse.
+  function confirmPhone(phone, purpose) {
+    if (!/^\+2376\d{8}$/.test(phone) || !['answer','destination'].includes(purpose)) return Promise.resolve(false);
+    const dialog = document.getElementById('phoneConfirmation');
+    if (!dialog || typeof dialog.showModal !== 'function' || dialog.open) {
+      return Promise.reject(Error('Confirmation indisponible'));
+    }
+    const $ = id => document.getElementById(id);
+    const checkbox = $('phoneConfirmCheck'), confirmButton = $('phoneConfirmAccept');
+    const isAnswer = purpose === 'answer';
+    $('phoneConfirmTitle').textContent = isAnswer ? 'Confirmez votre réponse' : 'Confirmez le compte de réception';
+    $('phoneConfirmLabel').textContent = isAnswer ? 'Numéro proposé comme réponse' : 'Numéro Mobile Money de réception';
+    const national = phone.slice(4);
+    $('phoneConfirmNumber').textContent = '+237 ' + national[0] + ' ' + national.slice(1,3) + ' ' + national.slice(3,5) + ' ' + national.slice(5,7) + ' ' + national.slice(7,9);
+    $('phoneConfirmWarning').textContent = isAnswer
+      ? 'Une seule réponse peut être enregistrée. Après confirmation, vous ne pourrez plus la modifier.'
+      : 'Ce numéro sera vérifié par un code OTP avant de pouvoir recevoir votre récompense.';
+    $('phoneConfirmCheckText').textContent = isAnswer
+      ? 'J’ai vérifié ce numéro et je confirme ma réponse.'
+      : 'J’ai vérifié ce numéro et je confirme qu’il s’agit de mon compte de réception.';
+    confirmButton.textContent = isAnswer ? 'Confirmer ma réponse' : 'Confirmer et demander le code';
+    checkbox.checked = false; confirmButton.disabled = true;
+    return new Promise((resolve, reject) => {
+      let accepted = false;
+      const update = () => { confirmButton.disabled = !checkbox.checked; };
+      const accept = () => { if (checkbox.checked) { accepted = true; dialog.close(); } };
+      const cancel = () => { accepted = false; dialog.close(); };
+      const cleanup = () => {
+        checkbox.removeEventListener('change', update);
+        confirmButton.removeEventListener('click', accept);
+        $('phoneConfirmEdit').removeEventListener('click', cancel);
+        dialog.removeEventListener('close', closed);
+        checkbox.checked = false; confirmButton.disabled = true;
+        $('phoneConfirmNumber').textContent = '';
+      };
+      const closed = () => { cleanup(); resolve(accepted); };
+      checkbox.addEventListener('change', update);
+      confirmButton.addEventListener('click', accept);
+      $('phoneConfirmEdit').addEventListener('click', cancel);
+      dialog.addEventListener('close', closed, {once:true});
+      try { dialog.showModal(); } catch (e) { cleanup(); reject(e); }
+    });
+  }
+
   // Transport Engine.IO 4 / Socket.IO, websocket seul, namespace otp-dev.
   // Aucun token en query string. Pas de reconnexion ni de polling de transport.
   function devChannel(apiBase, channelToken, onCode, onLost, WebSocketImpl = WebSocket) {
@@ -171,6 +216,8 @@
       const national = $('claimPhone').value.replace(/[\s().-]/g, '');
       const phone = step === 'destination' ? (requestedPhone || '+237' + national) : null;
       if (phone && !/^\+2376\d{8}$/.test(phone)) throw Object.assign(Error(), {status:400});
+      // Une redemande du même code concerne déjà un numéro confirmé.
+      if (phone && !requestedPhone && !(await confirmPhone(phone, 'destination'))) return;
       resetOtp();
       if (otpMode !== 'socket') throw Error('Mode OTP non pris en charge par ce backend');
       const token = await request('/auth/dev-otp/channel', {method:'POST', body:'{}'});
@@ -241,7 +288,7 @@
     window.addEventListener('pageshow', e => { if (e.persisted) refresh(); });
     show('claimScreen'); save(); render(); refresh();
   }
-  const api = {createClaim, validateStatus, eligibility, paid, devChannel, tokenOK, idOK};
+  const api = {createClaim, validateStatus, eligibility, paid, devChannel, tokenOK, idOK, confirmPhone};
   if (typeof window !== 'undefined') window.TrueBondReward = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();
@@ -324,10 +371,22 @@
     const national = $('phone').value.replace(/[\s().-]/g, '');
     const msg = $('formMessage'); msg.classList.add('hidden');
     if (!/^6\d{8}$/.test(national)) { msg.textContent = 'Saisissez un numéro camerounais valide à 9 chiffres commençant par 6.'; msg.classList.remove('hidden'); return; }
-    const btn = $('submitBtn'); busy = true; btn.disabled = true; btn.textContent = 'Vérification en cours…';
+    const btn = $('submitBtn'); busy = true; btn.disabled = true;
+    // Capturer exactement le numéro affiché et le transmettre seulement après confirmation.
+    const confirmedPhone = '+237' + national;
+    try {
+      if (!(await reward.confirmPhone(confirmedPhone, 'answer'))) {
+        busy = false; btn.disabled = false; $('phone').focus(); return;
+      }
+    } catch (_) {
+      busy = false; btn.disabled = false;
+      msg.textContent = 'La confirmation du numéro est indisponible. Actualisez la page.';
+      msg.classList.remove('hidden'); return;
+    }
+    btn.textContent = 'Vérification en cours…';
     save({kind:'uncertain'});
     try {
-      const data = await request('/invitations/submit-answer', {method:'POST', body:JSON.stringify({token,phone:'+237'+national})});
+      const data = await request('/invitations/submit-answer', {method:'POST', body:JSON.stringify({token,phone:confirmedPhone})});
       const success = data.result === 'SUCCESS' && data.isCorrect === true && data.status === 'SUCCESS';
       const failure = data.result === 'FAILURE' && data.isCorrect === false && ['FAILURE','REFUND_PENDING'].includes(data.status);
       if (!reward.idOK(data.testId) || (!success && !failure)) throw Error('Uncertain server response');
